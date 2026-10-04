@@ -25,7 +25,7 @@ const logoutButton = document.getElementById("logoutButton");
 let studentNumber = 0;
 
 // ID sirf Name + Roll No se banti hai. Reg No/Phone sirf search ke liye hain, ID me shamil nahi.
-const buildStudentId = (name, roll) => roll.trim().toLowerCase() + "_" + name.trim().toLowerCase();
+const buildStudentId = (roll) => roll.trim().toLowerCase();
 
 const getRowValues = (row) => {
     const inputs = row.querySelectorAll("input");
@@ -41,7 +41,7 @@ function findConflictingRow(row, newId) {
     for (const r of tableBody.querySelectorAll("tr")) {
         if (r === row) continue;
         const { name, roll } = getRowValues(r);
-        if (name && roll && buildStudentId(name, roll) === newId) return { name, roll };
+        if (roll && buildStudentId(roll) === newId) return { name, roll };
     }
     return null;
 }
@@ -91,9 +91,32 @@ tableBody.addEventListener("input", function (event) {
 // Firestore read nahi lagti, kyunki data already loadStudents() se mil chuka hai.
 function renderResultFromData(row, student) {
     const result = row.querySelector(".student-result");
-    if (!student.attendance) return (result.textContent = "—");
+    const nameBox = row.querySelector(".student-name");
+
+    if (!student.attendance) {
+        result.textContent = "—";
+        nameBox.style.backgroundColor = "";
+        return;
+    }
+
+    const subjects = student.attendance.subjects || [];
+    const hasAttendance = subjects.some(subject => Number(subject.totalClasses) > 0);
+
+    if (!hasAttendance) {
+        result.textContent = "—";
+        nameBox.style.backgroundColor = "";
+        return;
+    }
+
     const average = Number(student.attendance.average || 0);
-    result.textContent = (student.attendance.eligible ? "✓ Eligible " : "× Not Eligible ") + average.toFixed(1) + "%";
+
+    if (student.attendance.eligible) {
+        result.textContent = "✓ Eligible " + average.toFixed(1) + "%";
+        nameBox.style.backgroundColor = "lightgreen";
+    } else {
+        result.textContent = "× Not Eligible " + average.toFixed(1) + "%";
+        nameBox.style.backgroundColor = "lightcoral";
+    }
 }
 
 // Sirf tab use hota hai jab tum khud Name/Roll type/edit karte ho —
@@ -105,7 +128,7 @@ async function updateStudentResult(row) {
     if (!name || !roll || !user) return (result.textContent = "—");
 
     try {
-        const snapshot = await getDoc(doc(db, "users", user.uid, "students", buildStudentId(name, roll)));
+        const snapshot = await getDoc(doc(db, "users", user.uid, "students", buildStudentId(roll)));
         if (!snapshot.exists()) return (result.textContent = "—");
         renderResultFromData(row, snapshot.data());
     } catch (error) {
@@ -122,7 +145,7 @@ async function saveRow(row) {
     const { name, roll, regNo, phone } = getRowValues(row);
     if (!name || !roll) return false;
 
-    const newId = buildStudentId(name, roll);
+    const newId = buildStudentId(roll);
     const oldId = row.dataset.docId || "";
 
     const conflict = findConflictingRow(row, newId);
@@ -186,7 +209,11 @@ async function loadStudents() {
     tableBody.innerHTML = "";
     studentNumber = 0;
 
-    for (const docSnapshot of snapshot.docs) {
+    const students = snapshot.docs.sort((a, b) =>
+    (a.data().name || "").localeCompare(b.data().name || "")
+    );
+
+    for (const docSnapshot of students) {
         const student = docSnapshot.data();
         studentNumber++;
 
@@ -207,7 +234,7 @@ async function loadStudents() {
 
         // Migration: agar document ID Name+Roll se match nahi karti, sahi ID pe shift karo
         if (student.name && student.roll) {
-            const correctId = buildStudentId(student.name, student.roll);
+            const correctId = buildStudentId(student.roll);
             if (correctId !== docSnapshot.id) {
                 try {
                     await setDoc(doc(db, "users", user.uid, "students", correctId), student, { merge: true });
@@ -244,7 +271,7 @@ tableBody.addEventListener("click", async function (event) {
 
     const row = event.target.closest("tr");
     const { name, roll } = getRowValues(row);
-    const id = row.dataset.docId || (name && roll ? buildStudentId(name, roll) : "");
+    const id = row.dataset.docId || (roll ? buildStudentId(roll) : "");
 
     if (!id) return row.remove();
     if (!confirm("Kya aap is student ka pura data delete karna chahte hain?")) return;

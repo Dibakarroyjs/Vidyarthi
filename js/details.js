@@ -3,7 +3,7 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/12.18.0/firebase-firestore.js";
 
 const firebaseConfig = {
-    apiKey: "AIzaSyCgmw9tm4EVdFFDB6Lx2PdwiTl8axLzpRc",
+    apiKey: "AIzaSyCgmw9tm4EVdFFDB6xPdwiTl8axLzpRc",
     authDomain: "attendance-calculator-ebaca.firebaseapp.com",
     projectId: "attendance-calculator-ebaca",
     storageBucket: "attendance-calculator-ebaca.firebasestorage.app",
@@ -16,7 +16,7 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const params = new URLSearchParams(window.location.search);
+const params = new URLSearchParams(location.search);
 const studentName = params.get("name") || "";
 const studentRoll = params.get("roll") || "";
 const studentReg = params.get("reg") || "";
@@ -27,239 +27,389 @@ document.getElementById("studentRoll").textContent = studentRoll;
 document.getElementById("studentReg").textContent = studentReg;
 document.getElementById("studentPhone").textContent = studentPhone;
 
-// Same ID logic jo script.js me hai — sirf Name + Roll No
-const studentDocId = studentRoll.trim().toLowerCase() + "_" + studentName.trim().toLowerCase();
+const studentDocId =
+    studentRoll.trim().toLowerCase();
 
 const addSubject = document.getElementById("addSubject");
 const subjectTableBody = document.getElementById("subjectTableBody");
-const saveButton = document.getElementById("saveButton");
 
-// Data load hone tak "Loading..." dikhao — isse default placeholder
-// subjects ka flash nahi dikhega jo pehle "refresh" jaisa lagta tha.
-subjectTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;">Loading...</td></tr>`;
+let autoSaveTimer;
 
-onAuthStateChanged(auth, function (user) {
-    if (!user) return (window.location.href = "Login.html");
+
+// ---------- AUTH ----------
+onAuthStateChanged(auth, user => {
+    if (!user) return location.href = "Login.html";
     loadAttendance();
 });
 
-// Naye/first-time student ke liye default 5 subjects
+
+// ---------- ROW ----------
+function buildRow({
+    name = "",
+    total = "",
+    present = "",
+    editableName = true
+} = {}) {
+
+    const row = document.createElement("tr");
+
+    row.innerHTML = `
+        <td>${editableName
+            ? `<input type="text" class="subject-name"
+                placeholder="Subject Name" value="${name}">`
+            : name}</td>
+
+        <td><input type="number" class="total-classes"
+            min="0" value="${total}"></td>
+
+        <td><input type="number" class="present-classes"
+            min="0" value="${present}"></td>
+
+        <td class="attendance">0%</td>
+
+        <td class="subject-result">—</td>
+
+        <td><button class="delete-subject">×</button></td>
+    `;
+
+    return row;
+}
+
+
+// ---------- DEFAULT SUBJECTS ----------
 function renderDefaultSubjects() {
-    const defaults = ["Financial Management(DSC301)", "Financial Institutions and Services(DSC302)", "Indirect Tax Law(DSC303)", "Business Mathematics(DSM301)", "Economy of North-East India(DSM302)"];
+
+    const defaults = [
+        "Financial Management(DSC301)",
+        "Financial Institutions and Services(DSC302)",
+        "Indirect Tax Law(DSC303)",
+        "Business Mathematics(DSM301)",
+        "Economy of North-East India(DSM302)"
+    ];
+
     subjectTableBody.innerHTML = "";
-    defaults.forEach(function (name) {
-        const row = document.createElement("tr");
-        row.innerHTML = `
-            <td>${name}</td>
-            <td><input type="number" class="total-classes"></td>
-            <td><input type="number" class="present-classes"></td>
-            <td class="attendance">0%</td>
-            <td class="subject-result">—</td>
-            <td><button class="delete-subject">×</button></td>`;
-        subjectTableBody.appendChild(row);
-    });
+
+    defaults.forEach(name =>
+        subjectTableBody.appendChild(
+            buildRow({ name, editableName: false })
+        )
+    );
+
     calculateOverall();
 }
 
-addSubject.addEventListener("click", function () {
-    const row = document.createElement("tr");
-    row.innerHTML = `
-        <td><input type="text" class="subject-name" placeholder="Subject Name"></td>
-        <td><input type="number" class="total-classes" placeholder="Total" min="0"></td>
-        <td><input type="number" class="present-classes" placeholder="Present" min="0"></td>
-        <td class="attendance">0%</td>
-        <td class="subject-result">—</td>
-        <td><button class="delete-subject">×</button></td>`;
-    subjectTableBody.appendChild(row);
-});
 
-// ============================
-// AUTO-SAVE (koi bhi field change ke ~800ms baad poori list save ho jaati hai)
-// ============================
+// ---------- ADD SUBJECT ----------
+addSubject.addEventListener("click", () => {
 
-let autoSaveTimer = null;
-function scheduleAutoSave() {
-    if (autoSaveTimer) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(saveAttendance, 800);
-}
+    subjectTableBody.appendChild(buildRow());
 
-subjectTableBody.addEventListener("input", function (event) {
-    if (event.target.classList.contains("total-classes") || event.target.classList.contains("present-classes")) {
-        calculateRow(event.target.closest("tr"));
-        calculateOverall();
-    }
     scheduleAutoSave();
 });
 
+
+// ---------- AUTO SAVE ----------
+function scheduleAutoSave() {
+
+    clearTimeout(autoSaveTimer);
+
+    autoSaveTimer = setTimeout(saveAttendance, 800);
+}
+
+
+// ---------- INPUT ----------
+subjectTableBody.addEventListener("input", event => {
+
+    const row = event.target.closest("tr");
+
+    if (!row) return;
+
+    if (
+        event.target.matches(
+            ".total-classes, .present-classes"
+        )
+    ) {
+        calculateRow(row);
+        calculateOverall();
+    }
+
+    scheduleAutoSave();
+});
+
+
+// ---------- CALCULATE ROW ----------
 function calculateRow(row) {
-    const totalInput = row.querySelector(".total-classes");
-    const presentInput = row.querySelector(".present-classes");
+
+    const total = Number(
+        row.querySelector(".total-classes")?.value
+    );
+
+    const present = Number(
+        row.querySelector(".present-classes")?.value
+    );
+
     const attendance = row.querySelector(".attendance");
     const result = row.querySelector(".subject-result");
-    if (!totalInput || !presentInput || !attendance || !result) return;
 
-    const total = Number(totalInput.value);
-    const present = Number(presentInput.value);
+    if (!attendance || !result) return;
 
     if (!total || total <= 0) {
+
         attendance.textContent = "0%";
         result.textContent = "—";
+
         return;
     }
 
-    const percentage = (present / total) * 100;
-    attendance.textContent = percentage.toFixed(1) + "%";
-    result.textContent = percentage >= 75 ? "✓ Pass" : "× Fail";
+    const percentage = present / total * 100;
+
+    attendance.textContent =
+        percentage.toFixed(1) + "%";
+
+    result.textContent =
+        percentage >= 75 ? "✓ Pass" : "× Fail";
 }
 
-const getSubjectName = (row) => {
-    const subjectInput = row.querySelector(".subject-name");
-    return subjectInput ? subjectInput.value.trim() : row.querySelector("td").textContent.trim();
-};
 
-function calculateOverall() {
-    let totalClassesAll = 0, presentClassesAll = 0, validSubjects = 0;
-    let failedSubjects = [];
+// ---------- SUBJECT NAME ----------
+function getSubjectName(row) {
 
-    subjectTableBody.querySelectorAll("tr").forEach(function (row) {
-        const totalInput = row.querySelector(".total-classes");
-        const presentInput = row.querySelector(".present-classes");
-        if (!totalInput || !presentInput) return;
+    const input = row.querySelector(".subject-name");
 
-        const total = Number(totalInput.value);
-        const present = Number(presentInput.value);
-        if (total <= 0) return;
+    return input
+        ? input.value.trim()
+        : row.querySelector("td").textContent.trim();
+}
 
-        validSubjects++;
-        totalClassesAll += total;
-        presentClassesAll += present;
 
-        const percentage = (present / total) * 100;
-        if (percentage < 75) failedSubjects.push(getSubjectName(row) + " — " + percentage.toFixed(1) + "%");
+// ---------- COLLECT DATA ----------
+function collectSubjectStats() {
+
+    const subjectsData = [];
+    const failedSubjects = [];
+
+    let totalClassesAll = 0;
+    let presentClassesAll = 0;
+    let validSubjects = 0;
+
+    subjectTableBody.querySelectorAll("tr").forEach(row => {
+
+        const total = Number(
+            row.querySelector(".total-classes")?.value
+        );
+
+        const present = Number(
+            row.querySelector(".present-classes")?.value
+        );
+
+        if (isNaN(total) || isNaN(present)) return;
+
+        const subjectName = getSubjectName(row);
+
+        if (total > 0) {
+
+            validSubjects++;
+
+            totalClassesAll += total;
+            presentClassesAll += present;
+
+            const percentage = present / total * 100;
+
+            if (percentage < 75) {
+                failedSubjects.push(
+                    `${subjectName} — ${percentage.toFixed(1)}%`
+                );
+            }
+        }
+
+        subjectsData.push({
+            subject: subjectName,
+            totalClasses: total,
+            presentClasses: present
+        });
     });
 
-    const average = totalClassesAll > 0 ? (presentClassesAll / totalClassesAll) * 100 : 0;
-    document.getElementById("overallAverage").textContent = average.toFixed(1) + "%";
+    const average = totalClassesAll
+        ? presentClassesAll / totalClassesAll * 100
+        : 0;
 
-    const finalResult = document.getElementById("finalResult");
-    if (validSubjects === 0) finalResult.innerHTML = "—";
-    else if (failedSubjects.length === 0) finalResult.innerHTML = "✓ PASS<br>✓ ELIGIBLE";
-    else finalResult.innerHTML = "× NOT ELIGIBLE<br><br>Below 75%:<br>" + failedSubjects.join("<br>");
+    return {
+        subjectsData,
+        failedSubjects,
+        average,
+        validSubjects
+    };
 }
 
-subjectTableBody.addEventListener("click", function (event) {
+
+// ---------- OVERALL ----------
+function calculateOverall() {
+
+    const {
+        failedSubjects,
+        average,
+        validSubjects
+    } = collectSubjectStats();
+
+    document.getElementById("overallAverage").textContent =
+        average.toFixed(1) + "%";
+
+    const finalResult =
+        document.getElementById("finalResult");
+
+    if (!validSubjects) {
+
+        finalResult.innerHTML = "—";
+
+    } else if (!failedSubjects.length) {
+
+        finalResult.innerHTML =
+            "✓ PASS<br>✓ ELIGIBLE";
+
+    } else {
+
+        finalResult.innerHTML =
+            "× NOT ELIGIBLE<br><br>" +
+            "Below 75%:<br>" +
+            failedSubjects.join("<br>");
+    }
+}
+
+
+// ---------- DELETE ----------
+subjectTableBody.addEventListener("click", event => {
+
     if (event.target.classList.contains("delete-subject")) {
+
         event.target.closest("tr").remove();
+
         calculateOverall();
         scheduleAutoSave();
     }
 });
 
-// ============================
-// SAVE TO FIRESTORE (manual button aur auto-save dono isi ko use karte hain)
-// ============================
 
+// ---------- SAVE ----------
 async function saveAttendance() {
+
     const user = auth.currentUser;
-    if (!user || !studentName || !studentRoll) return false;
 
-    const subjectsData = [];
-    let failedSubjects = [], totalClassesAll = 0, presentClassesAll = 0, validSubjects = 0;
+    if (!user || !studentName || !studentRoll) {
+        return false;
+    }
 
-    subjectTableBody.querySelectorAll("tr").forEach(function (row) {
-        const totalInput = row.querySelector(".total-classes");
-        const presentInput = row.querySelector(".present-classes");
-        if (!totalInput || !presentInput) return;
-
-        const subjectName = getSubjectName(row);
-        const total = Number(totalInput.value);
-        const present = Number(presentInput.value);
-
-        if (total > 0) {
-            validSubjects++;
-            totalClassesAll += total;
-            presentClassesAll += present;
-            const percentage = (present / total) * 100;
-            if (percentage < 75) failedSubjects.push(subjectName + " — " + percentage.toFixed(1) + "%");
-        }
-
-        subjectsData.push({ subject: subjectName, totalClasses: total, presentClasses: present });
-    });
-
-    const average = totalClassesAll > 0 ? (presentClassesAll / totalClassesAll) * 100 : 0;
-
-    const studentResult = {
-        roll: studentRoll,
-        average,
-        eligible: failedSubjects.length === 0 && validSubjects > 0,
+    const {
+        subjectsData,
         failedSubjects,
-        subjects: subjectsData
+        average,
+        validSubjects
+    } = collectSubjectStats();
+
+    const data = {
+        name: studentName,
+        roll: studentRoll,
+        attendance: {
+            roll: studentRoll,
+            average,
+            eligible:
+                !failedSubjects.length && validSubjects > 0,
+            failedSubjects,
+            subjects: subjectsData
+        }
     };
 
-    const data = { name: studentName, roll: studentRoll, attendance: studentResult };
     if (studentReg) data.regNo = studentReg;
     if (studentPhone) data.phone = studentPhone;
 
     try {
-        await setDoc(doc(db, "users", user.uid, "students", studentDocId), data, { merge: true });
+
+        await setDoc(
+            doc(
+                db,
+                "users",
+                user.uid,
+                "students",
+                studentDocId
+            ),
+            data,
+            { merge: true }
+        );
+
+        console.log("Attendance auto-saved.");
+
         return true;
+
     } catch (error) {
-        console.error("Firestore save error:", error);
+
+        console.error(
+            "Firestore save error:",
+            error
+        );
+
         return false;
     }
 }
 
-saveButton.addEventListener("click", async function () {
-    if (!studentName || !studentRoll) return alert("Student Name/Roll No. not found.");
 
-    saveButton.disabled = true;
-    saveButton.textContent = "Saving...";
-
-    const ok = await saveAttendance();
-    alert(ok ? "Details saved successfully!" : "Details save nahi ho paya.");
-
-    saveButton.disabled = false;
-    saveButton.textContent = "Save";
-});
-
-// ============================
-// LOAD ATTENDANCE FROM FIRESTORE
-// ============================
-
+// ---------- LOAD ----------
 async function loadAttendance() {
+
     const user = auth.currentUser;
-    if (!user || !studentName || !studentRoll) return renderDefaultSubjects();
+
+    if (!user || !studentName || !studentRoll) {
+        return renderDefaultSubjects();
+    }
 
     try {
-        const snapshot = await getDoc(doc(db, "users", user.uid, "students", studentDocId));
-        const data = snapshot.exists() ? snapshot.data() : null;
-        const subjects = data && data.attendance && Array.isArray(data.attendance.subjects) ? data.attendance.subjects : null;
 
-        if (!subjects || subjects.length === 0) {
-            renderDefaultSubjects();
-            return;
+        const snapshot = await getDoc(
+            doc(
+                db,
+                "users",
+                user.uid,
+                "students",
+                studentDocId
+            )
+        );
+
+        const data =
+            snapshot.exists()
+                ? snapshot.data()
+                : null;
+
+        const subjects =
+            data?.attendance?.subjects;
+
+        if (!Array.isArray(subjects) || !subjects.length) {
+            return renderDefaultSubjects();
         }
 
         subjectTableBody.innerHTML = "";
 
-        subjects.forEach(function (subject) {
-            const row = document.createElement("tr");
-            row.innerHTML = `
-                <td><input type="text" class="subject-name"></td>
-                <td><input type="number" class="total-classes" value="${subject.totalClasses ?? ""}" min="0"></td>
-                <td><input type="number" class="present-classes" value="${subject.presentClasses ?? ""}" min="0"></td>
-                <td class="attendance">0%</td>
-                <td class="subject-result">—</td>
-                <td><button class="delete-subject">×</button></td>`;
+        subjects.forEach(subject => {
+
+            const row = buildRow({
+                name: subject.subject || "",
+                total: subject.totalClasses ?? "",
+                present: subject.presentClasses ?? ""
+            });
+
             subjectTableBody.appendChild(row);
-            row.querySelector(".subject-name").value = subject.subject || "";
+
             calculateRow(row);
         });
 
         calculateOverall();
+
     } catch (error) {
-        console.error("Firestore load error:", error);
+
+        console.error(
+            "Firestore load error:",
+            error
+        );
+
         renderDefaultSubjects();
+
         alert("Attendance load nahi ho paya.");
     }
 }
