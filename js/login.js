@@ -4,7 +4,9 @@ import {
     getAuth,
     signInWithEmailAndPassword,
     GoogleAuthProvider,
-    signInWithPopup
+    signInWithPopup,
+    setPersistence,
+    browserLocalPersistence
 } from "https://www.gstatic.com/firebasejs/12.18.0/firebase-auth.js";
 
 
@@ -58,9 +60,10 @@ loginButton.addEventListener("click", function () {
     message.textContent = "Logging in...";
 
 
-    signInWithEmailAndPassword(auth, email, password)
+    setPersistence(auth, browserLocalPersistence)
+    .then(() => signInWithEmailAndPassword(auth, email, password))
 
-        .then((userCredential) => {
+    .then((userCredential) => {
 
             message.textContent =
                 "Login successful!";
@@ -87,10 +90,10 @@ googleLoginButton.addEventListener("click", function () {
     message.textContent =
         "Opening Google login...";
 
+    setPersistence(auth, browserLocalPersistence)
+    .then(() => signInWithPopup(auth, googleProvider))
 
-    signInWithPopup(auth, googleProvider)
-
-        .then((result) => {
+    .then((result) => {
 
             message.textContent =
                 "Google login successful!";
